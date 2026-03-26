@@ -1,0 +1,112 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields: uid (string), email (string), displayName (string), role (string: farmer/owner), photoURL (string)
+    //
+    // Collection: equipment
+    // Fields: id (string), name (string), type (string), price_per_hour (number), location (map: lat, lng), ownerId (string), ownerName (string), rating (number), reviews (int), availability (string: Available/Busy), with_operator (bool)
+    //
+    // Collection: bookings
+    // Fields: id (string), equipmentId (string), equipmentName (string), farmerId (string), ownerId (string), date (string), timeSlot (string), duration (int), totalPrice (number), status (string: pending/confirmed/cancelled), includeOperator (bool), createdAt (string)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "punyahsp27@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'role']) &&
+             data.uid is string && data.uid.size() > 0 &&
+             data.email is string && isValidEmail(data.email) &&
+             data.role in ['farmer', 'owner', 'admin'];
+    }
+
+    function isValidEquipment(data) {
+      return hasRequiredFields(['name', 'type', 'price_per_hour', 'location', 'ownerId']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.type is string &&
+             data.price_per_hour is number && data.price_per_hour > 0 &&
+             data.location is map && data.location.lat is number && data.location.lng is number &&
+             data.ownerId is string && data.ownerId == request.auth.uid;
+    }
+
+    function isValidBooking(data) {
+      return hasRequiredFields(['equipmentId', 'farmerId', 'ownerId', 'date', 'timeSlot', 'duration', 'totalPrice', 'status']) &&
+             data.equipmentId is string &&
+             data.farmerId is string && data.farmerId == request.auth.uid &&
+             data.ownerId is string &&
+             data.date is string &&
+             data.timeSlot is string &&
+             data.duration is number && data.duration > 0 &&
+             data.totalPrice is number && data.totalPrice >= 0 &&
+             data.status in ['pending', 'confirmed', 'cancelled'];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isAuthenticated() && (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /equipment/{equipmentId} {
+      allow read: if true; // Publicly readable for searching
+      allow create: if isAuthenticated() && isValidEquipment(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.ownerId || isAdmin()) && isValidEquipment(request.resource.data);
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.ownerId || isAdmin());
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.farmerId || request.auth.uid == resource.data.ownerId || isAdmin());
+      allow create: if isAuthenticated() && isValidBooking(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.farmerId || request.auth.uid == resource.data.ownerId || isAdmin()) && isValidBooking(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

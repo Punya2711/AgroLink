@@ -1,0 +1,6 @@
+
+{
+  "name": "Kisan Yantra",
+  "description": "A premium, location-based agricultural equipment rental platform connecting farmers with equipment owners.",
+  "requestFramePermissions": ["geolocation"]
+}
